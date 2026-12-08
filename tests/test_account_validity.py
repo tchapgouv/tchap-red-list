@@ -22,7 +22,6 @@ from tests import SQLiteStore, create_module, make_awaitable
 class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
     expired_user = "@expired:example.com"
     valid_user = "@valid:example.com"
-    already_in_discovery_room_user = "@already_in_discovery_room_user:example"
 
     def _setup_synapse_db(self, store: SQLiteStore) -> None:
         """Create a table mocking the one created by synapse-email-account-validity,
@@ -40,11 +39,6 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
         txn.execute(
             "INSERT INTO users(name, deactivated) VALUES(?, ?)",
             (self.expired_user, 0),
-        )
-
-        txn.execute(
-            "INSERT INTO users(name, deactivated) VALUES(?, ?)",
-            (self.already_in_discovery_room_user, 0),
         )
 
         store.conn.commit()
@@ -97,7 +91,7 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
         # Check that the user is not in the list before we run the update. This also
         # allows us to populate the _get_user_status cache, and check later that it's
         # been correctly invalidated.
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertFalse(in_list)
         self.assertFalse(because_expired)
 
@@ -105,22 +99,22 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
         # not the still valid one)
         await module._add_expired_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertTrue(because_expired)
 
-        in_list, because_expired = await module._get_user_status(self.valid_user)
+        in_list, because_expired = await module._store.get_user_status(self.valid_user)
         self.assertFalse(in_list)
         self.assertFalse(because_expired)
 
         # Run the update to remove renewed users and check that nothing has changed.
         await module._remove_renewed_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertTrue(because_expired)
 
-        in_list, because_expired = await module._get_user_status(self.valid_user)
+        in_list, because_expired = await module._store.get_user_status(self.valid_user)
         self.assertFalse(in_list)
         self.assertFalse(because_expired)
 
@@ -132,7 +126,7 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
 
         await module._add_expired_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertTrue(because_expired)
 
@@ -141,7 +135,7 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
 
         await module._remove_renewed_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertFalse(in_list)
         self.assertFalse(because_expired)
 
@@ -155,7 +149,7 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
         # Add the user to the red list automatically.
         await module._add_expired_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertTrue(because_expired)
 
@@ -175,41 +169,13 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
 
         # Check that the user is still in the list but its because_expired flag has
         # changed.
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertFalse(because_expired)
 
         # Run the update and check that the user is still there.
         await module._remove_renewed_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertFalse(because_expired)
-
-    async def test_update_discovery_room_with_email_account_validity(self) -> None:
-        """Tests adding a user to the red list (with a discovery room)"""
-        room_id = "!someroom:test"
-
-        module, api, store = await create_module(
-            {"discovery_room": room_id, "use_email_account_validity": "true"}
-        )
-        api._hs.get_storage_controllers().state.get_users_in_room_with_profiles.return_value = make_awaitable(
-            {self.already_in_discovery_room_user: ()}
-        )
-        self._setup_synapse_db(store)
-        self._setup_account_validity(store)
-
-        await module._update_discovery_room_with_email_account_validity()
-
-        self.assertEqual(
-            api.run_db_interaction.call_count, 1, api.run_db_interaction.mock_calls
-        )
-        api.update_room_membership.assert_called_once_with(
-            sender=self.valid_user,
-            target=self.valid_user,
-            room_id=room_id,
-            new_membership="join",
-        )
-
-        in_list, _ = await module._get_user_status(self.valid_user)
-        self.assertFalse(in_list)

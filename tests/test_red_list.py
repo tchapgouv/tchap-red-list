@@ -18,12 +18,11 @@ import aiounittest
 from synapse.module_api import JsonDict
 
 from tchap_red_list import ACCOUNT_DATA_TYPE, RedListManager
-from tests import SQLiteStore, create_module, make_awaitable
+from tests import SQLiteStore, create_module
 
 
 class RedListTestCase(aiounittest.AsyncTestCase):
     user_id = "@alice:example"
-    already_in_discovery_room_user = "@already_in_discovery_room_user:example"
 
     def _setup_synapse_db(self, store: SQLiteStore) -> None:
         """Create a table mocking the one created by synapse-email-account-validity,
@@ -72,7 +71,7 @@ class RedListTestCase(aiounittest.AsyncTestCase):
         module, api = await self._setup_user_in_list()
 
         # Invalidate the cache, so it doesn't interfere with the call counts.
-        module._get_user_status.invalidate((self.user_id,))
+        module._store.get_user_status.invalidate((self.user_id,))
 
         # Trigger the callback with an account data that's missing the hide_profile key
         # in its content.
@@ -91,7 +90,7 @@ class RedListTestCase(aiounittest.AsyncTestCase):
         api.update_room_membership.assert_not_called()
 
         # Check that the user is not in the list anymore.
-        in_list, _ = await module._get_user_status(self.user_id)
+        in_list, _ = await module._store.get_user_status(self.user_id)
         self.assertFalse(in_list)
 
     async def test_status_cached(self) -> None:
@@ -99,13 +98,13 @@ class RedListTestCase(aiounittest.AsyncTestCase):
         module, api, _ = await create_module()
 
         # Get the user's status and check we made a database call.
-        in_list, _ = await module._get_user_status(self.user_id)
+        in_list, _ = await module._store.get_user_status(self.user_id)
         self.assertFalse(in_list)
         api.run_db_interaction.assert_called_once()
 
         # Get the user's status again and check we didn't make an additional database
         # call.
-        in_list, _ = await module._get_user_status(self.user_id)
+        in_list, _ = await module._store.get_user_status(self.user_id)
         self.assertFalse(in_list)
         api.run_db_interaction.assert_called_once()
 
@@ -120,7 +119,7 @@ class RedListTestCase(aiounittest.AsyncTestCase):
         # Reset the mock so that the database call from update_red_list_status doesn't
         # interfere.
         api.run_db_interaction.reset_mock()
-        in_list, _ = await module._get_user_status(self.user_id)
+        in_list, _ = await module._store.get_user_status(self.user_id)
         self.assertTrue(in_list)
         api.run_db_interaction.assert_called_once()
 
@@ -134,7 +133,7 @@ class RedListTestCase(aiounittest.AsyncTestCase):
         # Reset the mock so that the database call from update_red_list_status doesn't
         # interfere.
         api.run_db_interaction.reset_mock()
-        in_list, _ = await module._get_user_status(self.user_id)
+        in_list, _ = await module._store.get_user_status(self.user_id)
         self.assertFalse(in_list)
         api.run_db_interaction.assert_called_once()
 
@@ -154,7 +153,7 @@ class RedListTestCase(aiounittest.AsyncTestCase):
         )
         api.update_room_membership.assert_not_called()
 
-        in_list, _ = await module._get_user_status(self.user_id)
+        in_list, _ = await module._store.get_user_status(self.user_id)
 
         self.assertTrue(in_list)
 
@@ -174,14 +173,14 @@ class RedListTestCase(aiounittest.AsyncTestCase):
         )
         api.update_room_membership.assert_not_called()
 
-        in_list, _ = await module._get_user_status(self.user_id)
+        in_list, _ = await module._store.get_user_status(self.user_id)
 
         self.assertFalse(in_list)
 
     async def test_add_to_list_discovery(self) -> None:
         """Tests adding a user to the red list (with a discovery room)"""
         room_id = "!someroom:test"
-        module, api, _ = await create_module({"discovery_room": room_id})
+        module, api, _ = await create_module()
 
         await module.update_red_list_status(
             user_id=self.user_id,
@@ -193,42 +192,10 @@ class RedListTestCase(aiounittest.AsyncTestCase):
         self.assertEqual(
             api.run_db_interaction.call_count, 2, api.run_db_interaction.mock_calls
         )
-        api.update_room_membership.assert_called_once_with(
-            sender=self.user_id,
-            target=self.user_id,
-            room_id=room_id,
-            new_membership="leave",
-        )
 
-        in_list, _ = await module._get_user_status(self.user_id)
+        in_list, _ = await module._store.get_user_status(self.user_id)
 
         self.assertTrue(in_list)
-
-    async def test_remove_from_list_discovery(self) -> None:
-        """Tests removing a user from the red list (with a discovery room)"""
-        room_id = "!someroom:test"
-        module, api = await self._setup_user_in_list({"discovery_room": room_id})
-
-        await module.update_red_list_status(
-            user_id=self.user_id,
-            room_id=None,
-            account_data_type=ACCOUNT_DATA_TYPE,
-            content={"hide_profile": False},
-        )
-
-        self.assertEqual(
-            api.run_db_interaction.call_count, 2, api.run_db_interaction.mock_calls
-        )
-        api.update_room_membership.assert_called_once_with(
-            sender=self.user_id,
-            target=self.user_id,
-            room_id=room_id,
-            new_membership="join",
-        )
-
-        in_list, _ = await module._get_user_status(self.user_id)
-
-        self.assertFalse(in_list)
 
     async def _setup_user_in_list(
         self, config: Optional[JsonDict] = None
@@ -243,33 +210,10 @@ class RedListTestCase(aiounittest.AsyncTestCase):
             The return values from create_module.
         """
         module, api, _ = await create_module(config)
-        await module._add_to_red_list(self.user_id)
+        await module._store.set_user_status(self.user_id, True)
         # Reset the mocks, so the action we just performed doesn't interfere with the
         # call counts.
         api.run_db_interaction.reset_mock()
         api.update_room_membership.reset_mock()
         return module, api
 
-    async def test_update_discovery_room(self) -> None:
-        """Tests adding a user to the red list (with a discovery room)"""
-        room_id = "!someroom:test"
-        module, api, store = await create_module({"discovery_room": room_id})
-        api._hs.get_storage_controllers().state.get_users_in_room_with_profiles.return_value = make_awaitable(
-            {self.already_in_discovery_room_user: ()}
-        )
-        self._setup_synapse_db(store)
-
-        await module._update_discovery_room()
-
-        self.assertEqual(
-            api.run_db_interaction.call_count, 1, api.run_db_interaction.mock_calls
-        )
-        api.update_room_membership.assert_called_once_with(
-            sender=self.user_id,
-            target=self.user_id,
-            room_id=room_id,
-            new_membership="join",
-        )
-
-        in_list, _ = await module._get_user_status(self.user_id)
-        self.assertFalse(in_list)
