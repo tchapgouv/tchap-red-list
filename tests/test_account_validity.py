@@ -91,7 +91,7 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
         # Check that the user is not in the list before we run the update. This also
         # allows us to populate the _get_user_status cache, and check later that it's
         # been correctly invalidated.
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertFalse(in_list)
         self.assertFalse(because_expired)
 
@@ -99,22 +99,22 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
         # not the still valid one)
         await module._add_expired_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertTrue(because_expired)
 
-        in_list, because_expired = await module._get_user_status(self.valid_user)
+        in_list, because_expired = await module._store.get_user_status(self.valid_user)
         self.assertFalse(in_list)
         self.assertFalse(because_expired)
 
         # Run the update to remove renewed users and check that nothing has changed.
         await module._remove_renewed_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertTrue(because_expired)
 
-        in_list, because_expired = await module._get_user_status(self.valid_user)
+        in_list, because_expired = await module._store.get_user_status(self.valid_user)
         self.assertFalse(in_list)
         self.assertFalse(because_expired)
 
@@ -126,7 +126,7 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
 
         await module._add_expired_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertTrue(because_expired)
 
@@ -135,7 +135,7 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
 
         await module._remove_renewed_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertFalse(in_list)
         self.assertFalse(because_expired)
 
@@ -149,7 +149,7 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
         # Add the user to the red list automatically.
         await module._add_expired_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertTrue(because_expired)
 
@@ -169,13 +169,13 @@ class AccountValidityRedListTestCase(aiounittest.AsyncTestCase):
 
         # Check that the user is still in the list but its because_expired flag has
         # changed.
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertFalse(because_expired)
 
         # Run the update and check that the user is still there.
         await module._remove_renewed_users()
 
-        in_list, because_expired = await module._get_user_status(self.expired_user)
+        in_list, because_expired = await module._store.get_user_status(self.expired_user)
         self.assertTrue(in_list)
         self.assertFalse(because_expired)
