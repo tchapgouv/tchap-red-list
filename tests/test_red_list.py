@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from typing import Optional, Tuple
+from typing import Optional, Set, Tuple
 from unittest.mock import Mock
 
 import aiounittest
@@ -24,26 +24,18 @@ from tests import SQLiteStore, create_module
 class RedListTestCase(aiounittest.AsyncTestCase):
     user_id = "@alice:example"
 
-    def _setup_synapse_db(self, store: SQLiteStore) -> None:
-        """Create a table mocking the one created by synapse-email-account-validity,
-        except only with the columns used by the red list module, and populate it.
-
-        Args:
-            store: the store to use to create and populate the table.
-        """
+    def _add_user(self, store: SQLiteStore, user_id: str, deactivated: bool) -> None:
         txn = store.conn.cursor()
-
         txn.execute(
-            "INSERT INTO users(name, deactivated) VALUES(?, ?)",
-            (self.user_id, 0),
+            "INSERT OR REPLACE INTO users(name, deactivated) VALUES(?, ?)",
+            (user_id, int(deactivated)),
         )
-
-        txn.execute(
-            "INSERT INTO users(name, deactivated) VALUES(?, ?)",
-            (self.already_in_discovery_room_user, 0),
-        )
-
         store.conn.commit()
+
+    def _red_list_rows(self, store: SQLiteStore) -> Set[str]:
+        txn = store.conn.cursor()
+        txn.execute("SELECT user_id FROM tchap_red_list")
+        return {row[0] for row in txn.fetchall()}
 
     async def test_other_data_type(self) -> None:
         """Tests that incoming account data with a different account data type than the
@@ -197,6 +189,49 @@ class RedListTestCase(aiounittest.AsyncTestCase):
 
         self.assertTrue(in_list)
 
+    async def test_cleanup_removes_deactivated_users(self) -> None:
+        """Tests that only deactivated users are removed from the red list."""
+        module, _, store = await create_module()
+
+        deactivated_user = "@deactivated:example"
+        active_user = "@active:example"
+        self._add_user(store, deactivated_user, deactivated=True)
+        self._add_user(store, active_user, deactivated=False)
+
+        await module._store.set_user_status(deactivated_user, red_list=True)
+        await module._store.set_user_status(active_user, red_list=True)
+
+        removed = await module._cleanup_red_list_for_deactivated_account()
+
+        self.assertEqual(removed, 1)
+        self.assertEqual(self._red_list_rows(store), {active_user})
+
+    async def test_cleanup_deactivated_user_not_in_red_list(self) -> None:
+        """Tests that deactivated users that are not in the red list are ignored."""
+        module, _, store = await create_module()
+
+        self._add_user(store, self.user_id, deactivated=True)
+
+        removed = await module._cleanup_red_list_for_deactivated_account()
+
+        self.assertEqual(removed, 0)
+        self.assertEqual(self._red_list_rows(store), set())
+
+    async def test_cleanup_keeps_users_unknown_to_synapse(self) -> None:
+        """Tests that red list entries without a matching row in the users table are
+        kept (the EXISTS condition requires a deactivated user to match).
+        """
+        module, _, store = await create_module()
+
+        await module._store.set_user_status(self.user_id, red_list=True)
+
+        removed = await module._cleanup_red_list_for_deactivated_account()
+
+        self.assertEqual(removed, 0)
+        self.assertEqual(self._red_list_rows(store), {self.user_id})
+
+
+
     async def _setup_user_in_list(
         self, config: Optional[JsonDict] = None
     ) -> Tuple[RedListManager, Mock]:
@@ -216,4 +251,3 @@ class RedListTestCase(aiounittest.AsyncTestCase):
         api.run_db_interaction.reset_mock()
         api.update_room_membership.reset_mock()
         return module, api
-
