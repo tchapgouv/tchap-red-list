@@ -66,6 +66,8 @@ class RedListManager:
             # the table to be accessed before it's fully created.
             self._api.run_as_background_process(__name__ + ":_setup_db", self._setup_db)
 
+        self._api.looping_background_call(self._cleanup_red_list_for_deactivated_account, 24 * 60 * 60 * 1000)
+
         # self._api.looping_background_call is taking too much time the next call is not scheduled
         # https://github.com/element-hq/synapse/blob/ec885ffd334df29c99aaf722424d61a9e7739a1a/synapse/util/__init__.py#L130-L130
         if self._config.use_email_account_validity:
@@ -334,4 +336,29 @@ class RedListManager:
         return await self._get_visible_users(
             "get_visible_users_not_expired_not_in_red_list",
             select_users_not_expired_not_in_red_list_txn,
+        )
+
+    async def _cleanup_red_list_for_deactivated_account(self) -> int:
+        """ Removes deactivated users from the red list. """
+
+        def _cleanup_red_list(txn):
+
+            txn.execute(
+                """
+                DELETE FROM tchap_red_list
+                WHERE EXISTS (
+                    SELECT 1
+                    FROM users u
+                    WHERE u.name = tchap_red_list.user_id
+                      AND u.deactivated = 1
+                )
+                """,
+                (),
+            )
+
+            return txn.rowcount
+
+        return await self._api.run_db_interaction(
+            "cleanup_red_list",
+            _cleanup_red_list
         )
